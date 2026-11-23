@@ -172,7 +172,25 @@ The system provides three main operational modes:
 
 # Initialize database schema
 ./patron-import.pl --initDB
+
+# Test import for a specfic institution
+./patron-import.pl --test --debug --institution 47
+
+# Test import for a specfic institution and email to a specific email address list
+./patron-import.pl --test --debug --institution 47 --email "my_address@email.com, another_email@email.com"
+
+# Test import from a specfic file for a specfic institution, override email
+./patron-import.pl --test --debug --institution 47 --email "my_address@email.com" --specificFile /path/to/filemwsu_test.txt
+
+# Test import from a specfic file for a specfic institution, override email, override the parsing perl Module
+./patron-import.pl --test --debug --institution 47 --email "my_address@email.com" --specificFile /path/to/filemwsu_test.txt --specificModule MOBIUSParser
+
+# Re-email a previous job's report
+./patron-import.pl --test --debug --institution 47 --email "my_address@email.com" --lastjob
+
+
 ```
+
 
 ## Parser Development
 

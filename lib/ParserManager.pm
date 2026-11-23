@@ -41,6 +41,8 @@ sub stagePatronRecords
 {
     my $self = shift;
     my $institutionID = shift; # optional
+    my $specificFile = shift; # override the folder-spider
+    my $specificModule = shift; # override the database-defined module
 
     # this is an array of institutions
     my $institutions = $self->{dao}->getInstitutionsFoldersAndFilesHash($institutionID);
@@ -55,45 +57,74 @@ sub stagePatronRecords
         # Get our Parser Module that's stored in the database column 'module' in the institution table
         my $module = "SierraParser"; # default to generic
         $module = $institution->{module} if ($institution->{module} ne '' || $institution->{module} ne undef);
+        $module = $specificModule if(defined($specificModule));
 
         # Build the parser module.
         my $parser;
-        my $createParser = '$parser = Parsers::' . $institution->{module} . '->new($institution, $self->{dao}, $self->{log}, $self->{jobID}, $self->{conf}, $self->{debug});';
+        my $createParser = '$parser = Parsers::' . $module . '->new($institution, $self->{dao}, $self->{log}, $self->{jobID}, $self->{conf}, $self->{debug});';
         print "Creating parser: [$createParser]\n" if ($self->{debug});
         eval $createParser;
         # Parser Not working? Don't forget to load it! use Parsers::ParserNameHere;
 
-        print "Searching for files...\n" if ($self->{debug});
-        $self->{log}->addLine("Searching for files...\n");
+        if(!$specificFile or !(-f $specificFile))
+        {
+            print "Searching for files...\n" if ($self->{debug});
+            $self->{log}->addLine("Searching for files...\n");
 
-        # The $institution now contains the files needed for parsing. Thanks patronFileDiscovery!
-        # We still need to skip the files in our buildDropboxFolderStructureByInstitutionId
-        $self->{files}->patronFileDiscovery($institution);
+            # go fish
+            $self->{files}->patronFileDiscovery($institution);
+
+            my $dropboxFolder = $self->{files}->patronFileDiscoverySpecificFolder($institution->{id});
+
+            # Check for access errors from dropbox discovery
+            if ($dropboxFolder->{error})
+            {
+                my $error_msg = "FILE ACCESS ERROR for $institution->{name}: " .
+                                "$dropboxFolder->{error} - $dropboxFolder->{error_message}";
+                print "$error_msg\n" if ($self->{debug});
+                $self->{log}->addLine($error_msg);
+                # Store error on institution for later reference in status message
+                $institution->{access_error} = $dropboxFolder->{error};
+                $institution->{access_error_message} = $dropboxFolder->{error_message};
+            }
+
+            # We push everything into the institution->folder and then iterate thru removing duplicates.
+            push(@{$institution->{folders}}, $dropboxFolder);
+            $self->removeDuplicatePaths($institution);
+        }
+        else
+        {
+            $self->{log}->addLine("Using Specific File: [$specificFile]");
+            # Backup file contents to database
+            my $pathHash = $self->{files}->buildPathHash($specificFile, $institution->{id});
+            my $dbFileID = $self->{dao}->insertHashIntoTable("file_tracker", $pathHash);
+            my $tfileName = $specificFile;
+            $tfileName =~ s|.*/||; # Extract just the filename
+            my @filesOverride = ();
+            my @pathsOverride = ();
+            push(@pathsOverride, {'path' => $specificFile, "id" => $dbFileID});
+            push(@filesOverride, {'name' => $tfileName, 'paths' => \@pathsOverride} );
 
 
-        # If we keep getting stray files in these dropbox folders we may have to disable this portion.
-        # I would need to know who's uploading files that are being imported that are not actual patron files.
-        ## ---- start dropbox specific folders
-
-        my $dropboxFolder = $self->{files}->patronFileDiscoverySpecificFolder($institution->{id});
-
-        # Check for access errors from dropbox discovery
-        if ($dropboxFolder->{error}) {
-            my $error_msg = "FILE ACCESS ERROR for $institution->{name}: " .
-                            "$dropboxFolder->{error} - $dropboxFolder->{error_message}";
-            print "$error_msg\n" if ($self->{debug});
-            $self->{log}->addLine($error_msg);
-            # Store error on institution for later reference in status message
-            $institution->{access_error} = $dropboxFolder->{error};
-            $institution->{access_error_message} = $dropboxFolder->{error_message};
+            my $override = {
+                'files' => \@filesOverride,
+                'institution_id' => $institution->{id},
+                'name' => $tfileName,
+                'pattern' => ".*",
+                'dropbox_file' => 1,
+            };
+            my @o = ($override);
+            $institution->{folders} = \@o;
         }
 
-        # We push everything into the institution->folder and then iterate thru removing duplicates.
-        push(@{$institution->{folders}}, $dropboxFolder);
-        $self->removeDuplicatePaths($institution);
-
-        ## ---- end dropbox specific folders
-
+        if ($self->{debug})
+        {
+            print Dumper($institutions);
+            print "We've just parsed all the files. See above\n";
+            print "==============================================\n\n";
+            print "Press Enter to continue\n";
+            <STDIN>;
+        }
 
         # Our parsers life cycle hooks
         $parser->onInit();
@@ -101,17 +132,17 @@ sub stagePatronRecords
         $parser->afterParse();
         $parser->insertPatronsIntoStageTable();
 
-        # some debug metrics
         my $totalPatrons = scalar(@{$parser->{parsedPatrons}});
-        print "Total Patrons: [$totalPatrons]\n" if ($self->{debug});
-        print "Migrating records to final table...\n" if ($self->{debug});
-        print "================================================================================\n\n" if ($self->{debug});
         $self->{log}->addLine("Total Staged Patrons: [$totalPatrons]\n");
 
-        # press Enter to continue - WRITE THIS
-        # print "Press Enter to continue...\n" if ($self->{debug});
-        # <STDIN>;
-        # exit;
+        if ($self->{debug})
+        {
+            print "Total Patrons: [$totalPatrons]\n";
+            print "DEBUG: Pausing before moving patrons to final table\n";
+            print "==============================================\n\n";
+            print "Press Enter to continue...\n";
+            <STDIN>;
+        }
 
         my $readyCount = 0;
         my $migrationSuccess = 1;
@@ -139,7 +170,7 @@ sub stagePatronRecords
             print "All processing successful. Deleting files for institution: $institution->{name}\n" if ($self->{debug});
             $self->{log}->addLine("Deleting files - Migration successful, $totalPatrons parsed for institution: $institution->{name}");
             $self->{log}->addLine("Total final ready for FOLIO: [$readyCount]\n");
-            $self->deletePatronFiles($institution);
+            $self->deletePatronFiles($institution) if(!(defined($specificFile)));
         }
         else
         {

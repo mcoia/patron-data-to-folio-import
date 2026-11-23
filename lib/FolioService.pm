@@ -50,7 +50,8 @@ sub new
 {
     my $class = shift;
     my $self = {
-        'jobID' => shift
+        'jobID' => shift,
+        'debug' => shift
     };
     bless $self, $class;
     return $self;
@@ -77,7 +78,7 @@ sub login
     $self->{cookies} = HTTP::CookieJar::LWP->new();
     my $response = $self->HTTPRequest("POST", $main::conf->{loginURL}, $header, $userJSON);
 
-    print Dumper($response) if ($printResponse && $main::conf->{print2Console});
+    print Dumper($response) if ($printResponse && $self->{debug});
 
     $main::log->add(Dumper($response)) if (!defined($response->{'_headers'}->{'set-cookie'}->[0]));
 
@@ -125,8 +126,11 @@ sub importPatronsByInstitutionId
 {
     my $self = shift;
     my $institution_id = shift;
+    my $emailOverride = shift;
 
     my $institution = $main::dao->getInstitutionHashById($institution_id);
+    $institution->{emailsuccess} = $emailOverride if (defined($emailOverride));
+
     my @institutions = ($institution);
     $self->importPatrons(\@institutions);
 
@@ -144,7 +148,7 @@ sub importPatrons
         # We need the tenant for this institution
         my $tenant = $institution->{tenant};
 
-        print "Importing Patrons for [$institution->{name}] using tenant:[$tenant]\n" if ($main::conf->{print2Console} eq 'true');
+        print "Importing Patrons for [$institution->{name}] using tenant:[$tenant]\n" if ($self->{debug});
         $main::log->add("Importing Patrons for [$institution->{name}] using tenant:[$tenant]");
         $main::log->add("authenticating...");
 
@@ -152,7 +156,7 @@ sub importPatrons
         my $loginStatus = $self->login($tenant);
         next if ($loginStatus == 0);
 
-        print "authentication successful!\n" if ($main::conf->{print2Console} eq 'true');
+        print "authentication successful!\n" if ($self->{debug});
         $main::log->add("authentication successful!");
 
         my @importResponse = ();
@@ -161,7 +165,7 @@ sub importPatrons
         while ($main::dao->getPatronImportPendingSize($institution->{id}) > 0)
         {
 
-            print "Getting patrons for $institution->{name}\n" if ($main::conf->{print2Console} eq 'true');
+            print "Getting patrons for $institution->{name}\n" if ($self->{debug});
             $main::log->add("");
             $main::log->add("____________________________________________");
             $main::log->add("Getting patrons for $institution->{name}");
@@ -172,7 +176,7 @@ sub importPatrons
 
             my $totalRecords = scalar(@{$patrons});
 
-            print "Total Records:[$totalRecords]\n" if ($main::conf->{print2Console} eq 'true');
+            print "Total Records:[$totalRecords]\n" if ($self->{debug});
             $main::log->add("Total Records:[$totalRecords]");
 
             # should I have a json builder class?
@@ -186,7 +190,7 @@ sub importPatrons
             $json = $self->_removeIllegalChars($json); # <== this should already be done in the buildPatronJSON method
 
             # ship it!
-            print "sending json to folio...\n" if ($main::conf->{print2Console} eq 'true');
+            print "sending json to folio...\n" if ($self->{debug});
             $main::log->add("sending json to folio...");
             $main::log->add($json);
             my $response = $self->_importIntoFolioUserImport($tenant, $json);
@@ -194,13 +198,13 @@ sub importPatrons
             # Deal with the response
             my $responseContent = $response->{_content};
 
-            print "================= RESPONSE =================\n" if ($main::conf->{print2Console} eq 'true');
-            print "$responseContent\n" if ($main::conf->{print2Console} eq 'true');
+            print "================= RESPONSE =================\n" if ($self->{debug});
+            print "$responseContent\n" if ($self->{debug});
 
             # Invalid token, we probably timed out. Folio can be slow sometimes.
             if ($responseContent =~ /Invalid token/)
             {
-                print "TOKEN Expired! Refreshing token\n" if ($main::conf->{print2Console} eq 'true');
+                print "TOKEN Expired! Refreshing token\n" if ($self->{debug});
                 $main::log->addLine("TOKEN Expired! Refreshing token");
                 $self->login($tenant);
                 $disablePatrons = 0;
@@ -208,7 +212,7 @@ sub importPatrons
 
             if ($responseContent =~ /Illegal unquoted character/ || $responseContent =~ /malformed JSON string/)
             {
-                print $json . "\n" if ($main::conf->{print2Console} eq 'true');
+                print $json . "\n" if ($self->{debug});
                 $main::log->add($json);
             }
 
@@ -217,14 +221,14 @@ sub importPatrons
 
             if ($responseContent =~ 'read timeout at')
             {
-                print "\n============== FOLIO TIMEOUT ===============\n" if ($main::conf->{print2Console} eq 'true');
-                print "Reloading patrons and trying again.\n\n" if ($main::conf->{print2Console} eq 'true');
+                print "\n============== FOLIO TIMEOUT ===============\n" if ($self->{debug});
+                print "Reloading patrons and trying again.\n\n" if ($self->{debug});
                 $main::log->add("Reloading patrons and trying again.");
                 $disablePatrons = 0;
             }
 
             # We disable so we don't try and reload the same patron. A fingerprint change will flip this.
-            print "Updating patron jobID's\n" if ($main::conf->{print2Console} eq 'true');
+            print "Updating patron jobID's\n" if ($self->{debug});
             $main::log->add("Updating patron jobID's\n");
             $main::dao->finalizePatron($patrons) if ($disablePatrons);
 
@@ -284,10 +288,20 @@ sub importPatrons
         }
 
         # Build our report.
-        print "[$institution->{name}] Building a report\n" if ($main::conf->{print2Console} eq 'true');
+        print "[$institution->{name}] Building a report\n" if ($self->{debug});
         $main::log->add("[$institution->{name}] Building a report");
 
         my $importResponseTotals = $self->_getImportUserImportResponseTotals(\@importResponse);
+
+        if ($self->{debug})
+        {
+            print Dumper($institution);
+            print "We've just imported the patrons -> folio\n";
+            print "Next, we're sending the notification email\n";
+            print "==============================================\n\n";
+            print "Press Enter to continue\n";
+            <STDIN>;
+        }
 
         PatronImportReporter->new($institution, $importResponseTotals, \@importFailedUsers, $self->{jobID})->buildReport()->buildFailedPatronCSVReport()->sendEmail()
             if ($importResponseTotals->{total} > 0 || $importResponseTotals->{failed} > 0 || $importResponseTotals->{created} > 0 || $importResponseTotals->{updated} > 0);
@@ -483,12 +497,12 @@ sub _logLoginFailed
 
     {
 
-        print "\n\n=====================================================================================================\n" if ($main::conf->{print2Console} eq 'true');
-        print "                                 !!! Log in failed !!!\n" if ($main::conf->{print2Console} eq 'true');
-        print "                    Login failed for tenant: $tenant\n" if ($main::conf->{print2Console} eq 'true');
-        print "                    $main::conf->{baseURL}$main::conf->{loginURL}\n" if ($main::conf->{print2Console} eq 'true');
-        print "                    Do we have a login for $tenant?\n" if ($main::conf->{print2Console} eq 'true');
-        print "=====================================================================================================\n\n" if ($main::conf->{print2Console} eq 'true');
+        print "\n\n=====================================================================================================\n" if ($self->{debug});
+        print "                                 !!! Log in failed !!!\n" if ($self->{debug});
+        print "                    Login failed for tenant: $tenant\n" if ($self->{debug});
+        print "                    $main::conf->{baseURL}$main::conf->{loginURL}\n" if ($self->{debug});
+        print "                    Do we have a login for $tenant?\n" if ($self->{debug});
+        print "=====================================================================================================\n\n" if ($self->{debug});
 
         $main::log->add("\n\n=====================================================================================================\n");
         $main::log->add("                                 !!! Log in failed !!!\n");
@@ -1101,7 +1115,7 @@ sub getXOkapiModuleIdByTenant
     my $login = $self->login($tenant);
     my $endpoint = "_/proxy/tenants/$tenant/interfaces/custom-fields";
     my $response = $self->HTTPRequest("GET", "/" . $endpoint);
-    # print Dumper($response) if ($main::conf->{print2Console} eq 'true');
+    # print Dumper($response) if ($self->{debug});
 
     my $hashResponse = decode_json($response->{_content});
 
@@ -1117,7 +1131,7 @@ sub getXOkapiModuleIdArrayByTenant
     my $login = $self->login($tenant);
     my $endpoint = "_/proxy/tenants/$tenant/interfaces/custom-fields";
     my $response = $self->HTTPRequest("GET", "/" . $endpoint);
-    # print Dumper($response) if ($main::conf->{print2Console} eq 'true');
+    # print Dumper($response) if ($self->{debug});
 
     my $hashResponse = decode_json($response->{_content});
     return $hashResponse;
@@ -1133,7 +1147,7 @@ sub getModUserModuleIdByTenant
     my $endpoint = "custom-fields";
 
     my $response = $self->HTTPRequest("GET", "/" . $endpoint);
-    print Dumper($response) if ($main::conf->{print2Console} eq 'true');
+    print Dumper($response) if ($self->{debug});
 
     my $hashResponse = decode_json($response->{_content});
     return $hashResponse->[0]->{id};
@@ -1150,7 +1164,7 @@ sub getCustomFieldsByTenant
     # my $module_id = $self->getXOkapiModuleIdByTenant($tenant);
     my $module_id = getModUserModuleIdByTenant($tenant);
 
-    print "module_id: $module_id\n" if ($main::conf->{print2Console} eq 'true');
+    print "module_id: $module_id\n" if ($self->{debug});
 
     my $header = [
         'x-okapi-tenant'    => "$tenant",
