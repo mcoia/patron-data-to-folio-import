@@ -84,9 +84,10 @@ sub parse
             {
                 print "Reading file: [$file_paths->{'path'}]\n" if ($self->{debug});
                 my $delimeter = $self->figureDelimiter($file_paths->{'path'});
+                my $content = $self->getFileContentsDecoded($file_paths->{'path'});
 
                 my $csv = Text::CSV->new({ binary => 1, auto_diag => 1, sep_char => $delimeter });
-                open my $fh, "<:encoding(utf8)", $file_paths->{'path'} or die "Cannot open $file_paths->{'path'}: $!";
+                open my $fh, "<", \$content or die "Cannot open $file_paths->{'path'}: $!";
 
                 # Read header row to get column indexes
                 my $headers = $csv->getline($fh);
