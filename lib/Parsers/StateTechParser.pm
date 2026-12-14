@@ -214,7 +214,7 @@ sub _parseCSVRow
     }
 
     # Parse Sierra "0 line" format from PTYPE & Expiration field
-    my $zeroLine = $row->{'PTYPE & Expiration'} || $row->{'Expiration Date'} || "";
+    my $zeroLine = $row->{'PTYPE & Expiration'} || $row->{'Expiration Date'} || $row->{'expiration date'} || $row->{'ptype & expiration'} || "";
     
     # Extract patron info from Sierra "0 line" format using substr operations
     my ($patronType, $pcode1, $pcode2, $pcode3, $homeLibrary, $patronMessageCode, $patronBlockCode, $expirationDate) = ("", "", "", "", "", "", "", "");
