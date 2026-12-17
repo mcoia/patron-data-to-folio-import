@@ -382,7 +382,7 @@ sub buildPathHash
     # Skip reading contents for binary Excel files - they're read directly by parsers
     my $contents = '';
     if ($path !~ /\.(xlsx|xls)$/i) {
-        $contents = $self->readFileAsString($path);
+        $contents = $self->getFileContentsDecoded($path);
     }
 
     return {
@@ -394,6 +394,54 @@ sub buildPathHash
         'contents'       => $contents  # Empty string for xlsx/xls files
     };
 
+}
+
+sub getFileContentsDecoded
+{
+    my $self = shift;
+    my $file = shift;
+    my $encoding = 'cp1252';
+    return 0 unless $file;
+    return 0 unless -e $file;
+
+    open my $fh, '<:raw', $file or die $!;
+
+    my $bytes = do { local $/; <$fh> };
+
+    close($fh);
+    if ($bytes =~ /^\xFF\xFE\x00\x00/)
+    {
+        $encoding = 'UTF-32LE';
+        $bytes =~ s/^\xFF\xFE\x00\x00//;
+    }
+    elsif ($bytes =~ /^\x00\x00\xFE\xFF/)
+    {
+        $encoding = 'UTF-32BE';
+        $bytes =~ s/^\x00\x00\xFE\xFF//;
+    }
+    elsif ($bytes =~ /^\xEF\xBB\xBF/)
+    {
+        $encoding = 'UTF-8';
+        $bytes =~ s/^\xEF\xBB\xBF//;
+    }
+    elsif ($bytes =~ /^\xFF\xFE/)
+    {
+        $encoding = 'UTF-16LE';
+        $bytes =~ s/^\xFF\xFE//;
+    }
+    elsif ($bytes =~ /^\xFE\xFF/)
+    {
+        $encoding = 'UTF-16BE';
+        $bytes =~ s/^\xFE\xFF//;
+    }
+    print "$encoding encoding for file: $file\n" if ($self->{debug});
+
+    my $content = Encode::decode( $encoding, $bytes, Encode::FB_CROAK() );
+
+    # let's make it utf8 shall we.
+    $content = Encode::encode_utf8($content);
+
+    return $content;
 }
 
 1;

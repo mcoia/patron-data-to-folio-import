@@ -4,6 +4,7 @@ use warnings FATAL => 'all';
 use Text::CSV;
 use Data::Dumper;
 use Try::Tiny;
+use FileService;
 
 # MOBIUS CSV parser
 use parent 'Parsers::ParserInterface';
@@ -62,6 +63,9 @@ sub _init
         'expirationdate',
         'department',
     ];
+    # we need the file service for one of it's functions
+    $self->{files} = FileService->new($self->{jobID}, $self->{dao}, $self->{conf}, $self->{log}, $self->{debug});
+
     return $self;
 }
 
@@ -84,7 +88,7 @@ sub parse
             {
                 print "Reading file: [$file_paths->{'path'}]\n" if ($self->{debug});
                 my $delimeter = $self->figureDelimiter($file_paths->{'path'});
-                my $content = $self->getFileContentsDecoded($file_paths->{'path'});
+                my $content = $self->{files}->getFileContentsDecoded($file_paths->{'path'});
 
                 my $csv = Text::CSV->new({ binary => 1, auto_diag => 1, sep_char => $delimeter });
                 open my $fh, "<", \$content or die "Cannot open $file_paths->{'path'}: $!";
