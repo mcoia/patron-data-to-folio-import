@@ -436,7 +436,7 @@ sub getFileContentsDecoded
     }
     print "$encoding encoding for file: $file\n" if ($self->{debug});
 
-    my $content = Encode::decode( $encoding, $bytes, Encode::FB_CROAK() );
+    my $content = Encode::decode( $encoding, $bytes, Encode::FB_DEFAULT() );
 
     # let's make it utf8 shall we.
     $content = Encode::encode_utf8($content);
